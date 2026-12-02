@@ -22,6 +22,11 @@
    ✓ ریپلای «ریست» برای ریست کامل
    ✓ دکمه ریست تکی برای هر کاربر
    ✓ پنل پیوی مخصوص ادمین
+
+🐛 FIX #6: رفع باگ «گروه نامطابقت» در دکمه ریست کل
+   - chat_id در callback ها با event.chat_id (منفی) گرفته می‌شد
+   - ولی موقع ذخیره با chat.id (مثبت) ذخیره شده بود
+   - الان از chat.id استفاده می‌شه تا تطابق داشته باشه
 """
 
 import os
@@ -81,7 +86,7 @@ IRAN_TZ = timezone(timedelta(hours=3, minutes=30))
 MAX_MUTE_SECONDS = 366 * 86400
 DEFAULT_MAX_WARNINGS = 3
 
-# ✅ FIX #1: حذف تکراری‌ها از SUPER_ADMINS - جلوگیری از ارسال دوباره پیام
+# ✅ FIX #1: حذف تکراری‌ها از SUPER_ADMINS
 SUPER_ADMINS = list(dict.fromkeys(
     uid for uid in (OWNER_ID, SECOND_ADMIN_ID, THIRD_ADMIN_ID) if uid
 ))
@@ -94,7 +99,6 @@ MEDIATOR_KEYWORD = "واسطه"
 MEDIATOR_USERNAMES = ["@mAMmA2222", "@mamad_slayer"]
 MEDIATOR_COOLDOWN_SECONDS = 30
 
-# ═══ محدودیت زمانی واسطه (به وقت ایران) ═══
 MEDIATOR_OFF_START_HOUR = 1
 MEDIATOR_OFF_END_HOUR = 13
 
@@ -120,7 +124,6 @@ CHAT_STATS_RESET_WORDS = ("ریست", "reset")
 CHAT_STATS_MAX_DISPLAY = 30
 CHAT_STATS_MAX_BUTTONS = 15
 
-# تعداد ادمین در هر صفحه
 USERS_PER_PAGE = 20
 
 
@@ -263,7 +266,6 @@ class Database:
                     PRIMARY KEY (user_id, group_id)
                 );
             """)
-            # 🆕 جدول آمار چت
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS chat_stats (
                     user_id         BIGINT NOT NULL,
@@ -638,6 +640,7 @@ PREMIUM_EMOJI = {
     "chart": "5231200819986047254",
     "medal": "5424972470023104089",
     "trophy": "6337048821603763745",
+    "refresh": "5337080053119336309",
 }
 
 
@@ -771,13 +774,11 @@ def _is_duplicate_message(chat_id, msg_id, text):
 
 
 def is_chat_stats_trigger(raw_text: str) -> bool:
-    """آیا این متن یک دستور آمار چت است؟"""
     t = (raw_text or "").strip()
     return t in CHAT_STATS_TRIGGERS
 
 
 def is_reset_word(raw_text: str) -> bool:
-    """آیا این متن با کلمه ریست شروع می‌شود؟"""
     t = (raw_text or "").strip().split()
     if not t:
         return False
@@ -1490,7 +1491,6 @@ async def sync_group_admins(group_id, force=False):
 # ۱۲) 🆕 توابع آمار چت
 # ═════════════════════════════════════════════
 def _format_chat_stats_text(chat_or_title, stats, total_msgs, total_users, page_info=""):
-    """ساخت متن آمار چت برای گروه"""
     if isinstance(chat_or_title, str):
         title_txt = h(chat_or_title)
         chat_id = None
@@ -1566,7 +1566,6 @@ def _format_chat_stats_text(chat_or_title, stats, total_msgs, total_users, page_
 
 
 async def show_chat_stats_in_group(event, chat):
-    """نمایش آمار چت در گروه به دستور «امار میو»"""
     try:
         stats = db.get_chat_stats(chat.id, limit=CHAT_STATS_MAX_DISPLAY + 20)
     except Exception as ex:
@@ -1614,7 +1613,6 @@ async def show_chat_stats_in_group(event, chat):
 
 
 async def handle_chat_stats_reset_reply(event, chat):
-    """ریست آمار چت با ریپلای روی پیام آمار"""
     raw = (event.raw_text or "").strip()
     parts = raw.split()
 
@@ -1681,13 +1679,11 @@ async def group_handler(event):
 
         raw_text = (event.raw_text or "").strip()
 
-        # گرفتن فرستنده در ابتدا
         try:
             sender = await event.get_sender()
         except Exception:
             sender = None
 
-        # ───── بررسی ریپلای ریست روی پیام آمار ─────
         is_reset_reply_to_stats = False
         if event.is_reply and is_reset_word(raw_text):
             try:
@@ -1698,11 +1694,8 @@ async def group_handler(event):
             except Exception:
                 pass
 
-        # ───── بررسی دستور آمار ─────
         is_stats_cmd = is_chat_stats_trigger(raw_text)
 
-        # ───── 🆕 ثبت آمار چت ─────
-        # شرط: پیام واقعی چت (نه کامند، نه ریست، نه دستور آمار، نه mediator، نه bot)
         try:
             is_cmd_or_special = (
                 raw_text.startswith('/')
@@ -1726,7 +1719,6 @@ async def group_handler(event):
         except Exception as ex:
             logger.debug(f"chat stats outer track error: {ex}")
 
-        # ───── بررسی درخواست واسطه ─────
         if is_mediator_group(event.chat_id, chat.id) and is_mediator_request(raw_text):
             if is_mediator_off_time():
                 return
@@ -1734,7 +1726,6 @@ async def group_handler(event):
             await handle_mediator_request(event, chat, sender, replied_target=replied_target)
             return
 
-        # ───── 🆕 دستور آمار چت ─────
         if is_stats_cmd:
             can_cmd = await can_execute(chat.id, event.sender_id, user_obj=sender)
             if not can_cmd:
@@ -1749,7 +1740,6 @@ async def group_handler(event):
             await show_chat_stats_in_group(event, chat)
             return
 
-        # ───── 🆕 ریپلای ریست ─────
         if is_reset_reply_to_stats:
             can_cmd = await can_execute(chat.id, event.sender_id, user_obj=sender)
             if not can_cmd:
@@ -1764,7 +1754,6 @@ async def group_handler(event):
             await handle_chat_stats_reset_reply(event, chat)
             return
 
-        # ───── ادامه‌ی دستورات مدیریتی ─────
         can_cmd = await can_execute(chat.id, event.sender_id, user_obj=sender)
 
         if not can_cmd:
@@ -1936,10 +1925,17 @@ async def on_callback(event):
             return
 
         # ───── 🆕 Chat stats reset buttons (in group) ─────
+        # ✅ FIX #6: استفاده از chat.id (مثبت) به جای event.chat_id (منفی با -100)
+        # دلیل: موقع ذخیره، از chat.id استفاده شده بود که فرمت مثبت داره
         if data.startswith("csr:") or data.startswith("csra:"):
-            chat_id = event.chat_id
-            if chat_id is None or chat_id > 0:
+            if event.chat_id is None or event.chat_id > 0:
                 await event.answer("این دکمه فقط در گروه کار می‌کند", alert=True)
+                return
+            try:
+                _chat = await event.get_chat()
+                chat_id = _chat.id
+            except Exception:
+                await event.answer("⚠️ خطا در تشخیص گروه", alert=True)
                 return
             try:
                 sender = await event.get_sender()
@@ -1961,15 +1957,7 @@ async def on_callback(event):
                     db.add_log("chat-stats-reset-user", uid, event.sender_id, chat_id, "از دکمه")
                 else:
                     await event.answer("⚠️ کاربر یافت نشد", alert=True)
-            else:  # csra
-                try:
-                    gid = int(data.split(":", 1)[1])
-                except (IndexError, ValueError):
-                    await event.answer("⚠️ داده نامعتبر", alert=True)
-                    return
-                if gid != chat_id:
-                    await event.answer("⚠️ گروه نامطابقت دارد", alert=True)
-                    return
+            else:  # csra — دیگه gid با chat_id مقایسه نمی‌شه، مستقیم از chat.id استفاده می‌کنیم
                 count = db.reset_all_chat_stats(chat_id)
                 await event.answer(f"✅ {count} رکورد ریست شد", alert=False)
                 db.add_log("chat-stats-reset-all", 0, event.sender_id, chat_id, "از دکمه")
@@ -2037,7 +2025,6 @@ async def on_callback(event):
         elif data == "settings":
             await cb_settings(event)
             await event.answer()
-        # 🆕 Chat stats PV panel
         elif data == "chat_stats_pv":
             await cb_chat_stats_pv(event)
             await event.answer()
