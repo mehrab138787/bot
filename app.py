@@ -27,6 +27,14 @@
    - chat_id در callback ها با event.chat_id (منفی) گرفته می‌شد
    - ولی موقع ذخیره با chat.id (مثبت) ذخیره شده بود
    - الان از chat.id استفاده می‌شه تا تطابق داشته باشه
+
+🎯 FIX #7: نمایش فقط ۵ نفر برتر + آمار دقیق کل
+   - CHAT_STATS_MAX_DISPLAY از ۳۰ → ۵
+   - CHAT_STATS_MAX_BUTTONS از ۱۵ → ۵
+   - قبلاً total_msgs فقط از بین ۵۰ نفر اول جمع می‌زد (باگ)
+   - الان از db.get_total_chat_messages() استفاده می‌شه (دقیق)
+   - قبلاً total_users = len(stats) بود (فقط تا ۵۰ نفر)
+   - الان از db.count_chat_users() استفاده می‌شه (دقیق)
 """
 
 import os
@@ -121,8 +129,9 @@ CHAT_STATS_TRIGGERS = (
     "آمار چت", "امار چت",
 )
 CHAT_STATS_RESET_WORDS = ("ریست", "reset")
-CHAT_STATS_MAX_DISPLAY = 30
-CHAT_STATS_MAX_BUTTONS = 15
+# 🎯 FIX #7: فقط ۵ نفر برتر نمایش داده می‌شن
+CHAT_STATS_MAX_DISPLAY = 5
+CHAT_STATS_MAX_BUTTONS = 5
 
 USERS_PER_PAGE = 20
 
@@ -1525,7 +1534,7 @@ def _format_chat_stats_text(chat_or_title, stats, total_msgs, total_users, page_
         )
         return "\n".join(lines)
 
-    lines.append(f"┏━━━ {prem('trophy', '🏆')} <b>رتبه‌بندی اعضا</b> ━━━┓\n")
+    lines.append(f"┏━━━ {prem('trophy', '🏆')} <b>۵ نفر برتر</b> ━━━┓\n")
 
     medals = [
         prem('trophy', '🥇'),
@@ -1551,7 +1560,9 @@ def _format_chat_stats_text(chat_or_title, stats, total_msgs, total_users, page_
         )
 
     if total_users > CHAT_STATS_MAX_DISPLAY:
-        lines.append(f"\n{prem('info', 'ℹ️')} <i>و {total_users - CHAT_STATS_MAX_DISPLAY} نفر دیگر...</i>")
+        lines.append(
+            f"\n{prem('info', 'ℹ️')} <i>و {total_users - CHAT_STATS_MAX_DISPLAY} نفر دیگر هم در این گروه چت کرده‌اند.</i>"
+        )
 
     lines.append("┗━━━━━━━━━━━━━━━━━━━━┛")
     if page_info:
@@ -1566,8 +1577,9 @@ def _format_chat_stats_text(chat_or_title, stats, total_msgs, total_users, page_
 
 
 async def show_chat_stats_in_group(event, chat):
+    # 🎯 FIX #7: فقط ۵ نفر برتر رو می‌گیریم
     try:
-        stats = db.get_chat_stats(chat.id, limit=CHAT_STATS_MAX_DISPLAY + 20)
+        stats = db.get_chat_stats(chat.id, limit=CHAT_STATS_MAX_DISPLAY)
     except Exception as ex:
         logger.exception(f"get_chat_stats error: {ex}")
         try:
@@ -1579,8 +1591,14 @@ async def show_chat_stats_in_group(event, chat):
             pass
         return
 
-    total_users = len(stats)
-    total_msgs = sum(s["msg_count"] for s in stats)
+    # 🎯 FIX #7: مجموع دقیق کل پیام‌ها و کل کاربران از دیتابیس
+    try:
+        total_users = db.count_chat_users(chat.id)
+        total_msgs = db.get_total_chat_messages(chat.id)
+    except Exception as ex:
+        logger.exception(f"totals error: {ex}")
+        total_users = len(stats)
+        total_msgs = sum(s["msg_count"] for s in stats)
 
     text = _format_chat_stats_text(chat, stats, total_msgs, total_users)
 
@@ -1926,7 +1944,6 @@ async def on_callback(event):
 
         # ───── 🆕 Chat stats reset buttons (in group) ─────
         # ✅ FIX #6: استفاده از chat.id (مثبت) به جای event.chat_id (منفی با -100)
-        # دلیل: موقع ذخیره، از chat.id استفاده شده بود که فرمت مثبت داره
         if data.startswith("csr:") or data.startswith("csra:"):
             if event.chat_id is None or event.chat_id > 0:
                 await event.answer("این دکمه فقط در گروه کار می‌کند", alert=True)
@@ -1957,7 +1974,7 @@ async def on_callback(event):
                     db.add_log("chat-stats-reset-user", uid, event.sender_id, chat_id, "از دکمه")
                 else:
                     await event.answer("⚠️ کاربر یافت نشد", alert=True)
-            else:  # csra — دیگه gid با chat_id مقایسه نمی‌شه، مستقیم از chat.id استفاده می‌کنیم
+            else:  # csra
                 count = db.reset_all_chat_stats(chat_id)
                 await event.answer(f"✅ {count} رکورد ریست شد", alert=False)
                 db.add_log("chat-stats-reset-all", 0, event.sender_id, chat_id, "از دکمه")
@@ -2619,7 +2636,7 @@ async def cb_help(event):
         "┃ <code>حذف اخطار</code>\n"
         "┗━━━━━━━━━━━━━━━┛\n\n"
         "┏━━━ " + prem('chart', '📊') + " <b>آمار چت اعضا</b> ━━━┓\n"
-        "┃ <code>امار میو</code> → نمایش رتبه‌بندی چت\n"
+        "┃ <code>امار میو</code> → نمایش ۵ نفر برتر + کل پیام‌ها\n"
         "┃ <code>ریست</code> (ریپلای) → ریست کل آمار گروه\n"
         "┃ <code>ریست 123456789</code> (ریپلای) → ریست یک کاربر\n"
         "┃ 🔹 دکمه‌های زیر پیام آمار هم ریست تکی دارند\n"
@@ -2724,8 +2741,9 @@ async def cb_chat_stats_group(event, group_id):
         )
         return
 
+    # 🎯 FIX #7: فقط ۵ نفر برتر
     try:
-        stats = db.get_chat_stats(group_id, limit=CHAT_STATS_MAX_DISPLAY + 20)
+        stats = db.get_chat_stats(group_id, limit=CHAT_STATS_MAX_DISPLAY)
     except Exception as ex:
         logger.exception(f"get_chat_stats error: {ex}")
         await event.edit(
@@ -2735,8 +2753,14 @@ async def cb_chat_stats_group(event, group_id):
         )
         return
 
-    total_users = len(stats)
-    total_msgs = sum(s["msg_count"] for s in stats)
+    # 🎯 FIX #7: مجموع دقیق کل پیام‌ها و کاربران
+    try:
+        total_users = db.count_chat_users(group_id)
+        total_msgs = db.get_total_chat_messages(group_id)
+    except Exception as ex:
+        logger.exception(f"totals error: {ex}")
+        total_users = len(stats)
+        total_msgs = sum(s["msg_count"] for s in stats)
 
     title_txt = h(group.get("title") or "—")
     uname = group.get("username")
@@ -2759,7 +2783,7 @@ async def cb_chat_stats_group(event, group_id):
     if not stats:
         lines.append(f"{prem('info', 'ℹ️')} <i>هنوز هیچ پیامی در این گروه ثبت نشده است.</i>")
     else:
-        lines.append(f"┏━━━ {prem('trophy', '🏆')} <b>رتبه‌بندی اعضا</b> ━━━┓\n")
+        lines.append(f"┏━━━ {prem('trophy', '🏆')} <b>۵ نفر برتر</b> ━━━┓\n")
         medals = [prem('trophy', '🥇'), prem('medal', '🥈'), prem('star', '🥉')]
         for i, s in enumerate(stats[:CHAT_STATS_MAX_DISPLAY], 1):
             medal = medals[i - 1] if i <= 3 else f"<code>#{i}</code>"
@@ -2772,7 +2796,9 @@ async def cb_chat_stats_group(event, group_id):
             lines.append(f"┃ {medal} {name_link}{uname_txt}\n┃    💬 <code>{count}</code> پیام")
 
         if total_users > CHAT_STATS_MAX_DISPLAY:
-            lines.append(f"\n{prem('info', 'ℹ️')} <i>و {total_users - CHAT_STATS_MAX_DISPLAY} نفر دیگر...</i>")
+            lines.append(
+                f"\n{prem('info', 'ℹ️')} <i>و {total_users - CHAT_STATS_MAX_DISPLAY} نفر دیگر هم در این گروه چت کرده‌اند.</i>"
+            )
         lines.append("┗━━━━━━━━━━━━━━━━━━━━┛")
         lines.append(f"\n{prem('info', 'ℹ️')} <b>برای ریست تکی، روی دکمه هر کاربر کلیک کنید.</b>")
 
@@ -2863,7 +2889,7 @@ async def cmd_help(event):
         f"{prem('warning', '⚠️')} <code>اخطار [دلیل]</code> - اخطار (دلیل اجباری)\n"
         f"{prem('check', '✔️')} <code>حذف اخطار</code> - پاک کردن اخطارها\n\n"
         f"{prem('chart', '📊')} <b>آمار چت:</b>\n"
-        f"┃ در گروه بنویسید <code>امار میو</code>\n"
+        f"┃ در گروه بنویسید <code>امار میو</code> (۵ نفر برتر + کل پیام‌ها)\n"
         f"┃ برای ریست: ریپلای روی پیام آمار + <code>ریست</code>\n"
         f"┃ یا <code>ریست 123456789</code> برای کاربر خاص\n\n"
         f"{prem('handshake', '🤝')} <b>واسطه خودکار:</b>\n"
@@ -2971,6 +2997,7 @@ async def main():
     logger.info(f"👥 ادمین‌های ارشد: {SUPER_ADMINS}")
     logger.info(f"🌙 ساعت استراحت واسطه: {MEDIATOR_OFF_START_HOUR}:00 تا {MEDIATOR_OFF_END_HOUR}:00 (به وقت ایران)")
     logger.info(f"📊 دستور آمار چت: {' | '.join(CHAT_STATS_TRIGGERS)}")
+    logger.info(f"🏆 نمایش {CHAT_STATS_MAX_DISPLAY} نفر برتر در آمار")
 
     if not BOT_TOKEN:
         raise ValueError("❌ BOT_TOKEN باید تنظیم شود.")
@@ -3001,6 +3028,7 @@ async def main():
                 "┗━━━━━━━━━━━━━━━━━━━━┛\n\n"
                 "┏━━━ " + prem('chart', '📊') + " <b>آمار چت</b> ━━━┓\n"
                 f"┃ در گروه بنویسید: <code>امار میو</code>\n"
+                f"┃ {CHAT_STATS_MAX_DISPLAY} نفر برتر + کل پیام‌ها\n"
                 f"┃ ریپلای <code>ریست</code> برای ریست\n"
                 "┗━━━━━━━━━━━━━━━━━━━━┛\n\n"
                 "┏━━━ " + prem('handshake', '🤝') + " <b>واسطه</b> ━━━┓\n"
