@@ -7,34 +7,6 @@
 ║  ✨ ایموجی پرمیوم + واسطه + محدودیت زمانی + صفحه‌بندی ✨   ║
 ║           🚀 آماده استقرار روی Render (Web Service)          ║
 ╚══════════════════════════════════════════════════════════════╝
-
-🔧 FIXES APPLIED:
-   ✓ Dedupe SUPER_ADMINS (رفع پیام تکراری)
-   ✓ Message deduplication (رفع ثبت دوبار)
-   ✓ send_report dedup (رفع گزارش تکراری)
-   ✓ Auto-reconnect برای PostgreSQL
-   ✓ Cache برای sync_group_admins
-   ✓ Memory cleanup برای دیکشنری‌های in-memory
-
-🆕 NEW FEATURE: Chat Stats (آمار چت اعضا)
-   ✓ شمارش پیام هر کاربر در هر گروه
-   ✓ دستور «امار میو» در گروه
-   ✓ ریپلای «ریست» برای ریست کامل
-   ✓ دکمه ریست تکی برای هر کاربر
-   ✓ پنل پیوی مخصوص ادمین
-
-🐛 FIX #6: رفع باگ «گروه نامطابقت» در دکمه ریست کل
-   - chat_id در callback ها با event.chat_id (منفی) گرفته می‌شد
-   - ولی موقع ذخیره با chat.id (مثبت) ذخیره شده بود
-   - الان از chat.id استفاده می‌شه تا تطابق داشته باشه
-
-🎯 FIX #7: نمایش فقط ۵ نفر برتر + آمار دقیق کل
-   - CHAT_STATS_MAX_DISPLAY از ۳۰ → ۵
-   - CHAT_STATS_MAX_BUTTONS از ۱۵ → ۵
-   - قبلاً total_msgs فقط از بین ۵۰ نفر اول جمع می‌زد (باگ)
-   - الان از db.get_total_chat_messages() استفاده می‌شه (دقیق)
-   - قبلاً total_users = len(stats) بود (فقط تا ۵۰ نفر)
-   - الان از db.count_chat_users() استفاده می‌شه (دقیق)
 """
 
 import os
@@ -94,7 +66,6 @@ IRAN_TZ = timezone(timedelta(hours=3, minutes=30))
 MAX_MUTE_SECONDS = 366 * 86400
 DEFAULT_MAX_WARNINGS = 3
 
-# ✅ FIX #1: حذف تکراری‌ها از SUPER_ADMINS
 SUPER_ADMINS = list(dict.fromkeys(
     uid for uid in (OWNER_ID, SECOND_ADMIN_ID, THIRD_ADMIN_ID) if uid
 ))
@@ -103,6 +74,8 @@ SUPER_ADMINS = list(dict.fromkeys(
 # تنظیمات قابلیت واسطه
 # ═════════════════════════════════════════════
 MEDIATOR_CHAT_ID = 1004337969779
+MEDIATOR_CHAT_ID_2 = 1005627163261
+MEDIATOR_CHAT_IDS = [MEDIATOR_CHAT_ID, MEDIATOR_CHAT_ID_2]
 MEDIATOR_KEYWORD = "واسطه"
 MEDIATOR_USERNAMES = ["@mAMmA2222", "@mamad_slayer"]
 MEDIATOR_COOLDOWN_SECONDS = 30
@@ -113,15 +86,12 @@ MEDIATOR_OFF_END_HOUR = 13
 _MEDIATOR_COOLDOWN = {}
 _MEDIATOR_REQUESTS = {}
 
-# ✅ FIX #2: کش deduplication برای پیام‌ها
 _MSG_DEDUP = {}
 _MSG_DEDUP_TTL = 60
 
-# ✅ FIX #3: کش برای sync_group_admins
 _SYNC_CACHE = {}
 _SYNC_CACHE_TTL = 600
 
-# 🆕 Chat Stats settings
 CHAT_STATS_HEADER = "📊 آمار چت اعضا"
 CHAT_STATS_TRIGGERS = (
     "امار میو", "آمار میو",
@@ -129,12 +99,10 @@ CHAT_STATS_TRIGGERS = (
     "آمار چت", "امار چت",
 )
 CHAT_STATS_RESET_WORDS = ("ریست", "reset")
-# 🎯 FIX #7: فقط ۵ نفر برتر نمایش داده می‌شن
 CHAT_STATS_MAX_DISPLAY = 5
 CHAT_STATS_MAX_BUTTONS = 5
 
 USERS_PER_PAGE = 20
-
 
 # ═════════════════════════════════════════════
 # ۲) تنظیمات logging
@@ -148,7 +116,6 @@ logger = logging.getLogger("GroupManagerBot")
 logging.getLogger("telethon").setLevel(logging.WARNING)
 logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
-
 # ═════════════════════════════════════════════
 # ۳) ساخت کلاینت تلگرام
 # ═════════════════════════════════════════════
@@ -161,7 +128,6 @@ if PROXY_HOST and PROXY_PORT:
 else:
     logger.info("🌐 اتصال مستقیم (بدون پروکسی) - مناسب برای Render")
     client = TelegramClient(SESSION_NAME, API_ID, API_HASH)
-
 
 # ═════════════════════════════════════════════
 # ۴) کلاس مدیریت دیتابیس PostgreSQL
@@ -292,7 +258,6 @@ class Database:
                 ON chat_stats (group_id, msg_count DESC);
             """)
 
-    # ───────────── ادمین‌ها ─────────────
     def add_admin(self, user_id, group_id, added_by):
         with self._cursor() as cur:
             cur.execute("""
@@ -328,7 +293,6 @@ class Database:
             cur.execute("SELECT COUNT(*) AS c FROM admins")
             return cur.fetchone()["c"]
 
-    # ───────────── بن ─────────────
     def add_ban(self, user_id, group_id, reason, banned_by):
         with self._cursor() as cur:
             cur.execute("""
@@ -356,7 +320,6 @@ class Database:
             cur.execute("SELECT COUNT(*) AS c FROM bans WHERE is_active=1")
             return cur.fetchone()["c"]
 
-    # ───────────── میوت ─────────────
     def add_mute(self, user_id, group_id, reason, muted_by, until_iso):
         with self._cursor() as cur:
             cur.execute("""
@@ -392,7 +355,6 @@ class Database:
                 (now,),
             )
 
-    # ───────────── اخطار ─────────────
     def add_warning(self, user_id, group_id, warned_by):
         with self._cursor() as cur:
             cur.execute("""
@@ -430,7 +392,6 @@ class Database:
             cur.execute("SELECT COALESCE(SUM(count), 0) AS c FROM warnings WHERE count>0")
             return cur.fetchone()["c"]
 
-    # ───────────── لاگ ─────────────
     def add_log(self, action, target_id, admin_id, group_id, reason):
         with self._cursor() as cur:
             cur.execute("""
@@ -443,7 +404,6 @@ class Database:
             cur.execute("SELECT COUNT(*) AS c FROM logs")
             return cur.fetchone()["c"]
 
-    # ───────────── تنظیمات ─────────────
     def set_setting(self, key, value):
         with self._cursor() as cur:
             cur.execute("""
@@ -463,7 +423,6 @@ class Database:
             return default
         return str(v).lower() in ("1", "true", "yes", "on", "روشن")
 
-    # ───────────── گروه‌های ربات ─────────────
     def save_group(self, group_id, title, username=None):
         now = datetime.now(IRAN_TZ).isoformat()
         with self._cursor() as cur:
@@ -487,7 +446,6 @@ class Database:
             row = cur.fetchone()
             return dict(row) if row else None
 
-    # ───────────── افراد مورد پیروی ─────────────
     def add_followed_user(self, user_id, group_id, user_name, username=None, is_followed=1):
         now = datetime.now(IRAN_TZ).isoformat()
         with self._cursor() as cur:
@@ -532,7 +490,6 @@ class Database:
             )
             return new_state
 
-    # ───────────── 🆕 آمار چت ─────────────
     def add_chat_message(self, user_id, group_id, user_name, username=None):
         now = datetime.now(IRAN_TZ).isoformat()
         with self._cursor() as cur:
@@ -596,9 +553,7 @@ class Database:
                 cur.execute("SELECT COUNT(*) AS c FROM chat_stats")
             return cur.fetchone()["c"]
 
-
 db = Database(DATABASE_URL)
-
 
 # ═════════════════════════════════════════════
 # ۵) ایموجی‌های پرمیوم
@@ -658,7 +613,6 @@ def prem(key: str, fallback: str) -> str:
     if emoji_id:
         return f'<tg-emoji emoji-id="{emoji_id}">{fallback}</tg-emoji>'
     return fallback
-
 
 # ═════════════════════════════════════════════
 # ۶) توابع کمکی
@@ -942,12 +896,11 @@ def is_mediator_group(chat_id, raw_chat_id=None):
     if raw_chat_id is not None:
         add_candidates(raw_chat_id)
 
-    return MEDIATOR_CHAT_ID in candidates
+    return any(mid in candidates for mid in MEDIATOR_CHAT_IDS)
 
 
 def is_mediator_request(raw_text):
     return (raw_text or "").strip() == MEDIATOR_KEYWORD
-
 
 # ═════════════════════════════════════════════
 # ۷) ارسال گزارش
@@ -973,7 +926,6 @@ async def send_report(text, buttons=None):
             )
         except Exception as ex:
             logger.error(f"خطا در ارسال گزارش به کانال: {ex}")
-
 
 # ═════════════════════════════════════════════
 # ۸) سیستم واسطه خودکار
@@ -1127,7 +1079,6 @@ async def handle_mediator_request(event, chat, sender, replied_target=None):
 
     db.add_log("mediator-request", uid, 0, chat.id, "درخواست واسطه")
 
-
 # ═════════════════════════════════════════════
 # ۹) ضد اسپم و ضد لینک
 # ═════════════════════════════════════════════
@@ -1191,7 +1142,6 @@ async def check_antilink(event, chat, sender):
             )
         except Exception as ex:
             logger.warning(f"ضد لینک: حذف ناموفق - {ex}")
-
 
 # ═════════════════════════════════════════════
 # ۱۰) اجرای عملیات
@@ -1439,7 +1389,6 @@ async def do_unwarn(event, chat, target, reason, admin_user):
     )
     await send_report(report)
 
-
 # ═════════════════════════════════════════════
 # ۱۱) سینک ادمین‌های گروه از تلگرام
 # ═════════════════════════════════════════════
@@ -1495,9 +1444,8 @@ async def sync_group_admins(group_id, force=False):
         logger.warning(f"خطا در گرفتن ادمین‌های گروه {group_id}: {ex}")
         return 0
 
-
 # ═════════════════════════════════════════════
-# ۱۲) 🆕 توابع آمار چت
+# ۱۲) توابع آمار چت
 # ═════════════════════════════════════════════
 def _format_chat_stats_text(chat_or_title, stats, total_msgs, total_users, page_info=""):
     if isinstance(chat_or_title, str):
@@ -1577,7 +1525,6 @@ def _format_chat_stats_text(chat_or_title, stats, total_msgs, total_users, page_
 
 
 async def show_chat_stats_in_group(event, chat):
-    # 🎯 FIX #7: فقط ۵ نفر برتر رو می‌گیریم
     try:
         stats = db.get_chat_stats(chat.id, limit=CHAT_STATS_MAX_DISPLAY)
     except Exception as ex:
@@ -1591,7 +1538,6 @@ async def show_chat_stats_in_group(event, chat):
             pass
         return
 
-    # 🎯 FIX #7: مجموع دقیق کل پیام‌ها و کل کاربران از دیتابیس
     try:
         total_users = db.count_chat_users(chat.id)
         total_msgs = db.get_total_chat_messages(chat.id)
@@ -1669,7 +1615,6 @@ async def handle_chat_stats_reset_reply(event, chat):
             parse_mode="html",
         )
         db.add_log("chat-stats-reset-all", 0, event.sender_id, chat.id, "ریست کل")
-
 
 # ═════════════════════════════════════════════
 # ۱۳) هندلر اصلی گروه
@@ -1867,7 +1812,6 @@ async def group_handler(event):
 client.add_event_handler(group_handler, events.NewMessage())
 client.add_event_handler(group_handler, events.MessageEdited())
 
-
 # ═════════════════════════════════════════════
 # ۱۴) هندلر /start در پیوی
 # ═════════════════════════════════════════════
@@ -1925,7 +1869,6 @@ async def cmd_start(event):
     except Exception as ex:
         logger.exception(f"خطا در /start: {ex}")
 
-
 # ═════════════════════════════════════════════
 # ۱۵) هندلر دکمه‌های شیشه‌ای
 # ═════════════════════════════════════════════
@@ -1934,7 +1877,6 @@ async def on_callback(event):
     try:
         data = event.data.decode("utf-8", "ignore")
 
-        # ───── Mediator callbacks ─────
         if data.startswith("med_a:") or data.startswith("med_r:"):
             if event.sender_id not in SUPER_ADMINS:
                 await event.answer("⛔ شما دسترسی ندارید", alert=True)
@@ -1942,8 +1884,6 @@ async def on_callback(event):
             await handle_mediator_callback(event, data)
             return
 
-        # ───── 🆕 Chat stats reset buttons (in group) ─────
-        # ✅ FIX #6: استفاده از chat.id (مثبت) به جای event.chat_id (منفی با -100)
         if data.startswith("csr:") or data.startswith("csra:"):
             if event.chat_id is None or event.chat_id > 0:
                 await event.answer("این دکمه فقط در گروه کار می‌کند", alert=True)
@@ -1974,13 +1914,12 @@ async def on_callback(event):
                     db.add_log("chat-stats-reset-user", uid, event.sender_id, chat_id, "از دکمه")
                 else:
                     await event.answer("⚠️ کاربر یافت نشد", alert=True)
-            else:  # csra
+            else:
                 count = db.reset_all_chat_stats(chat_id)
                 await event.answer(f"✅ {count} رکورد ریست شد", alert=False)
                 db.add_log("chat-stats-reset-all", 0, event.sender_id, chat_id, "از دکمه")
             return
 
-        # ───── بقیه callback ها: فقط SUPER_ADMINS ─────
         if event.sender_id not in SUPER_ADMINS:
             await event.answer("⛔ شما دسترسی به این بخش را ندارید.", alert=True)
             return
@@ -2103,7 +2042,6 @@ async def on_callback(event):
         except Exception:
             pass
 
-
 # ═════════════════════════════════════════════
 # نمایش لیست گروه‌ها
 # ═════════════════════════════════════════════
@@ -2160,7 +2098,6 @@ async def show_groups_list(event):
         await event.edit(text, buttons=buttons, parse_mode="html")
     except MessageNotModifiedError:
         pass
-
 
 # ═════════════════════════════════════════════
 # نمایش جزئیات گروه با صفحه‌بندی
@@ -2298,7 +2235,6 @@ async def show_group_detail(event, group_id, page=0):
         await event.edit(text, buttons=buttons, parse_mode="html")
     except MessageNotModifiedError:
         pass
-
 
 # ═════════════════════════════════════════════
 # پردازش دکمه‌های واسطه
@@ -2443,7 +2379,6 @@ async def handle_mediator_callback(event, data):
             await event.answer("خطا در پردازش!", alert=True)
         except Exception:
             pass
-
 
 # ═════════════════════════════════════════════
 # بقیه callback ها
@@ -2642,7 +2577,7 @@ async def cb_help(event):
         "┃ 🔹 دکمه‌های زیر پیام آمار هم ریست تکی دارند\n"
         "┗━━━━━━━━━━━━━━━┛\n\n"
         "┏━━━ " + prem('handshake', '🤝') + " <b>واسطه</b> ━━━┓\n"
-        f"┃ در گپ <code>{MEDIATOR_CHAT_ID}</code> بنویسید:\n"
+        f"┃ در گپ <code>{MEDIATOR_CHAT_ID}</code> یا <code>{MEDIATOR_CHAT_ID_2}</code> بنویسید:\n"
         "┃ <code>واسطه</code> (دقیقاً فقط همین کلمه)\n"
         f"┃ {prem('clock', '⏱')} استراحت: <code>01:00 - 13:00</code>\n"
         "┗━━━━━━━━━━━━━━━┛"
@@ -2675,9 +2610,8 @@ async def cb_settings(event):
     ]
     await event.edit(text, buttons=buttons, parse_mode="html")
 
-
 # ═════════════════════════════════════════════
-# 🆕 ۱۶) آمار چت در پنل PV
+# ۱۶) آمار چت در پنل PV
 # ═════════════════════════════════════════════
 async def cb_chat_stats_pv(event):
     groups = db.get_bot_groups()
@@ -2741,7 +2675,6 @@ async def cb_chat_stats_group(event, group_id):
         )
         return
 
-    # 🎯 FIX #7: فقط ۵ نفر برتر
     try:
         stats = db.get_chat_stats(group_id, limit=CHAT_STATS_MAX_DISPLAY)
     except Exception as ex:
@@ -2753,7 +2686,6 @@ async def cb_chat_stats_group(event, group_id):
         )
         return
 
-    # 🎯 FIX #7: مجموع دقیق کل پیام‌ها و کاربران
     try:
         total_users = db.count_chat_users(group_id)
         total_msgs = db.get_total_chat_messages(group_id)
@@ -2833,7 +2765,6 @@ async def cb_chat_stats_group(event, group_id):
     except MessageNotModifiedError:
         pass
 
-
 # ═════════════════════════════════════════════
 # ۱۷) دستورات مدیریتی در پیوی
 # ═════════════════════════════════════════════
@@ -2893,7 +2824,7 @@ async def cmd_help(event):
         f"┃ برای ریست: ریپلای روی پیام آمار + <code>ریست</code>\n"
         f"┃ یا <code>ریست 123456789</code> برای کاربر خاص\n\n"
         f"{prem('handshake', '🤝')} <b>واسطه خودکار:</b>\n"
-        f"در گپ <code>{MEDIATOR_CHAT_ID}</code> کافیه بنویسید <code>واسطه</code>\n"
+        f"در گپ <code>{MEDIATOR_CHAT_ID}</code> یا <code>{MEDIATOR_CHAT_ID_2}</code> کافیه بنویسید <code>واسطه</code>\n"
         f"{prem('clock', '⏱')} ساعت استراحت: <code>01:00 - 13:00</code>\n\n"
         f"{prem('time', '⏱')} {now_iran_str()}"
     )
@@ -2922,7 +2853,6 @@ async def cmd_stats(event):
     )
     await event.respond(text, parse_mode="html")
 
-
 # ═════════════════════════════════════════════
 # ۱۸) وب‌سرور Flask
 # ═════════════════════════════════════════════
@@ -2943,7 +2873,6 @@ def run_web_server():
     port = int(os.environ.get("PORT", 10000))
     logger.info(f"🌐 وب‌سرور Flask روی پورت {port} اجرا شد")
     web_app.run(host="0.0.0.0", port=port, use_reloader=False)
-
 
 # ═════════════════════════════════════════════
 # ۱۹) راه‌اندازی ربات
@@ -3044,7 +2973,6 @@ async def main():
 
     logger.info("✅ ربات آماده به کار است. در حال گوش دادن به پیام‌ها...")
     await client.run_until_disconnected()
-
 
 # ═════════════════════════════════════════════
 # ۲۰) نقطه ورود
